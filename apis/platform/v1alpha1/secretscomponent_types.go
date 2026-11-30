@@ -85,6 +85,39 @@ type SecretsComponentSpecOpenbao struct {
 	// +kubebuilder:validation:Optional
 	UnsealKey SecretsComponentSpecOpenbaoUnsealKey `json:"unsealKey,omitempty"`
 
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	Seal SecretsComponentSpecOpenbaoSeal `json:"seal,omitempty"`
+
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	Audit SecretsComponentSpecOpenbaoAudit `json:"audit,omitempty"`
+
+	// +kubebuilder:default=false
+	// +kubebuilder:validation:Optional
+	// (Default: false)
+	//
+	// Places every OpenBao server replica in a different zone (required, not
+	// preferred). The nodes OpenBao can use must span at least as many zones as there
+	// are replicas, or the extra replicas stay Pending.
+	ZoneSpread bool `json:"zoneSpread"`
+
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	// (Default: {})
+	//
+	// Node labels OpenBao server pods must match, merged into the pod nodeSelector.
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	// (Default: [])
+	//
+	// Taints OpenBao server pods tolerate, each 'key=value:Effect' (operator Equal) or
+	// 'key:Effect' (operator Exists).  Effect is NoSchedule, PreferNoSchedule or
+	// NoExecute.
+	Tolerations []string `json:"tolerations,omitempty"`
+
 	// +kubebuilder:default=3
 	// +kubebuilder:validation:Optional
 	// (Default: 3)
@@ -178,6 +211,77 @@ type SecretsComponentSpecOpenbaoUnsealKeySecret struct {
 	//
 	// Only relevant when openbao.unsealKey.secret.type is not managed.
 	Name string `json:"name,omitempty"`
+}
+
+type SecretsComponentSpecOpenbaoSeal struct {
+	// +kubebuilder:default="static"
+	// +kubebuilder:validation:Optional
+	// (Default: "static")
+	//
+	// How OpenBao unseals itself.  One of 'static' or 'gcpckms'.
+	//
+	// static: the key comes from the unseal key Secret (see openbao.unsealKey.secret).
+	//
+	// gcpckms: Google Cloud KMS auto-unseal, configured with openbao.seal.gcpckms.
+	// The openbao ServiceAccount needs roles/cloudkms.cryptoKeyEncrypterDecrypter on
+	// the key through Workload Identity.
+	//
+	// +kubebuilder:validation:Enum=static;gcpckms
+	Type string `json:"type,omitempty"`
+
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	Gcpckms SecretsComponentSpecOpenbaoSealGcpckms `json:"gcpckms,omitempty"`
+
+	// +kubebuilder:default=false
+	// +kubebuilder:validation:Optional
+	// (Default: false)
+	//
+	// When true with openbao.seal.type gcpckms, also keeps the static seal as a
+	// disabled seal so an existing static-sealed cluster can be migrated with 'bao
+	// operator unseal -migrate'.  Set back to false after the migration.
+	MigrateFromStatic bool `json:"migrateFromStatic"`
+}
+
+type SecretsComponentSpecOpenbaoSealGcpckms struct {
+	// +kubebuilder:default=""
+	// +kubebuilder:validation:Optional
+	// (Default: "")
+	//
+	// Google Cloud project of the KMS key.  Required when openbao.seal.type is
+	// gcpckms.
+	Project string `json:"project,omitempty"`
+
+	// +kubebuilder:default=""
+	// +kubebuilder:validation:Optional
+	// (Default: "")
+	//
+	// Location of the KMS key ring.  Required when openbao.seal.type is gcpckms.
+	Region string `json:"region,omitempty"`
+
+	// +kubebuilder:default=""
+	// +kubebuilder:validation:Optional
+	// (Default: "")
+	//
+	// Name of the KMS key ring.  Required when openbao.seal.type is gcpckms.
+	KeyRing string `json:"keyRing,omitempty"`
+
+	// +kubebuilder:default=""
+	// +kubebuilder:validation:Optional
+	// (Default: "")
+	//
+	// Name of the KMS crypto key.  Required when openbao.seal.type is gcpckms.
+	CryptoKey string `json:"cryptoKey,omitempty"`
+}
+
+type SecretsComponentSpecOpenbaoAudit struct {
+	// +kubebuilder:default=false
+	// +kubebuilder:validation:Optional
+	// (Default: false)
+	//
+	// Enables a declarative file audit device named 'stdout' that writes to the
+	// server's stdout, so the cluster's log agent collects it.
+	Enabled bool `json:"enabled"`
 }
 
 type SecretsComponentSpecOpenbaoStorage struct {

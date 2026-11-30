@@ -17,12 +17,33 @@ limitations under the License.
 package mutate
 
 import (
+	"fmt"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/nukleros/operator-builder-tools/pkg/controller/workload"
 
 	platformv1alpha1 "github.com/nukleros/support-services-operator/apis/platform/v1alpha1"
 	setupv1alpha1 "github.com/nukleros/support-services-operator/apis/setup/v1alpha1"
+)
+
+const (
+	openbaoHCLKey     = "extraconfig-from-values.hcl"
+	openbaoStaticSeal = `seal "static" {`
+
+	openbaoSealTypeStatic  = "static"
+	openbaoSealTypeGcpckms = "gcpckms"
+
+	openbaoAuditBlock = `audit "stdout" {
+  type = "file"
+  path = "stdout"
+  options = {
+    file_path = "stdout"
+    log_raw   = "false"
+  }
+}`
 )
 
 // MutateConfigMapNamespaceOpenbaoConfig mutates the ConfigMap resource with name openbao-config.
@@ -36,7 +57,134 @@ func MutateConfigMapNamespaceOpenbaoConfig(
 		return []client.Object{original}, nil
 	}
 
-	// mutation logic goes here
+	u, ok := original.(*unstructured.Unstructured)
+	if !ok {
+		return nil, fmt.Errorf("expected *unstructured.Unstructured, got %T", original)
+	}
 
-	return []client.Object{original}, nil
+	spec := parent.Spec.Openbao
+
+	if spec.Seal.Type != openbaoSealTypeGcpckms && !spec.Audit.Enabled {
+		return []client.Object{u}, nil
+	}
+
+	hcl, found, err := unstructured.NestedString(u.Object, "data", openbaoHCLKey)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read data[%q]: %w", openbaoHCLKey, err)
+	}
+
+	if !found {
+		return nil, fmt.Errorf("data[%q] not found in the openbao-config ConfigMap", openbaoHCLKey)
+	}
+
+	if spec.Seal.Type == openbaoSealTypeGcpckms {
+		hcl, err = renderGcpckmsSeal(hcl, spec.Seal)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if spec.Audit.Enabled {
+		hcl += "\n\n" + openbaoAuditBlock
+	}
+
+	if err := unstructured.SetNestedField(u.Object, hcl, "data", openbaoHCLKey); err != nil {
+		return nil, fmt.Errorf("unable to set data[%q]: %w", openbaoHCLKey, err)
+	}
+
+	return []client.Object{u}, nil
+}
+
+// renderGcpckmsSeal replaces the static seal block of the OpenBao config with a
+// gcpckms seal.  With migrateFromStatic the static block is kept after it as a
+// disabled seal, which is what 'bao operator unseal -migrate' needs.
+func renderGcpckmsSeal(hcl string, seal platformv1alpha1.SecretsComponentSpecOpenbaoSeal) (string, error) {
+	fields := []struct{ name, value string }{
+		{"project", seal.Gcpckms.Project},
+		{"region", seal.Gcpckms.Region},
+		{"keyRing", seal.Gcpckms.KeyRing},
+		{"cryptoKey", seal.Gcpckms.CryptoKey},
+	}
+
+	for _, f := range fields {
+		if f.value == "" {
+			return "", fmt.Errorf("openbao.seal.gcpckms.%s is required when openbao.seal.type is %s",
+				f.name, openbaoSealTypeGcpckms)
+		}
+
+		if err := checkHCLString(f.value); err != nil {
+			return "", fmt.Errorf("openbao.seal.gcpckms.%s: %w", f.name, err)
+		}
+	}
+
+	lines := strings.Split(hcl, "\n")
+
+	start, end, err := findHCLBlock(lines, openbaoStaticSeal)
+	if err != nil {
+		return "", err
+	}
+
+	indent := lines[start][:len(lines[start])-len(strings.TrimLeft(lines[start], " \t"))]
+
+	block := []string{
+		indent + `seal "gcpckms" {`,
+		indent + `  project    = "` + seal.Gcpckms.Project + `"`,
+		indent + `  region     = "` + seal.Gcpckms.Region + `"`,
+		indent + `  key_ring   = "` + seal.Gcpckms.KeyRing + `"`,
+		indent + `  crypto_key = "` + seal.Gcpckms.CryptoKey + `"`,
+		indent + `}`,
+	}
+
+	if seal.MigrateFromStatic {
+		block = append(block, "")
+		block = append(block, lines[start:end]...)
+		block = append(block, indent+`  disabled = "true"`, lines[end])
+	}
+
+	out := append([]string{}, lines[:start]...)
+	out = append(out, block...)
+	out = append(out, lines[end+1:]...)
+
+	return strings.Join(out, "\n"), nil
+}
+
+// findHCLBlock returns the first and last line index of the block whose
+// opening line is header.  Braces inside comments are ignored.
+func findHCLBlock(lines []string, header string) (int, int, error) {
+	start := -1
+
+	for i, line := range lines {
+		if strings.TrimSpace(line) == header {
+			start = i
+
+			break
+		}
+	}
+
+	if start < 0 {
+		return 0, 0, fmt.Errorf("%s block not found in the openbao-config ConfigMap, unable to switch the seal", header)
+	}
+
+	depth := 0
+
+	for i := start; i < len(lines); i++ {
+		code, _, _ := strings.Cut(lines[i], "#")
+		depth += strings.Count(code, "{") - strings.Count(code, "}")
+
+		if depth == 0 {
+			return start, i, nil
+		}
+	}
+
+	return 0, 0, fmt.Errorf("%s block is not closed in the openbao-config ConfigMap", header)
+}
+
+// checkHCLString rejects values that cannot be written safely inside a
+// double-quoted HCL string.
+func checkHCLString(v string) error {
+	if strings.ContainsAny(v, "\"\\\n\r") || strings.Contains(v, "${") || strings.Contains(v, "%{") {
+		return fmt.Errorf("value %q must not contain quotes, backslashes, newlines or template sequences", v)
+	}
+
+	return nil
 }
