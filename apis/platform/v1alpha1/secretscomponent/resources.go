@@ -48,6 +48,19 @@ spec:
         type: "managed"
         namespace: ""
         name: "openbao-unseal-key"
+    seal:
+      type: "static"
+      gcpckms:
+        project: ""
+        region: ""
+        keyRing: ""
+        cryptoKey: ""
+      migrateFromStatic: false
+    audit:
+      enabled: false
+    zoneSpread: false
+    nodeSelector: {}
+    tolerations: []
     replicas: 3
     image: "quay.io/openbao/openbao"
     version: "2.6.2"

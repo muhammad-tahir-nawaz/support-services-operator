@@ -160,6 +160,26 @@ func CreateSecretNamespaceOpenbaoUnsealKeySecretName(
 
 				// controlled by field: openbao.unsealKey.secret.namespace
 
+				// controlled by field: openbao.seal.type
+
+				// controlled by field: openbao.seal.gcpckms.project
+
+				// controlled by field: openbao.seal.gcpckms.region
+
+				// controlled by field: openbao.seal.gcpckms.keyRing
+
+				// controlled by field: openbao.seal.gcpckms.cryptoKey
+
+				// controlled by field: openbao.seal.migrateFromStatic
+
+				// controlled by field: openbao.audit.enabled
+
+				// controlled by field: openbao.zoneSpread
+
+				// controlled by field: openbao.nodeSelector
+
+				// controlled by field: openbao.tolerations
+
 				// controlled by field: openbao.unsealKey.secret.name
 				//  Type of secret.  One of 'managed' or 'unmanaged'.
 
@@ -167,6 +187,30 @@ func CreateSecretNamespaceOpenbaoUnsealKeySecretName(
 				//  Namespace of the secret which contains the unseal key at openbao.unsealKey.secret.name.
 				//
 				//  Only relevant when openbao.unsealKey.secret.type is not managed.
+				//  How OpenBao unseals itself.  One of 'static' or 'gcpckms'.
+
+				//  static: the key comes from the unseal key Secret (see openbao.unsealKey.secret).
+
+				//  gcpckms: Google Cloud KMS auto-unseal, configured with openbao.seal.gcpckms.  The
+				//  openbao ServiceAccount needs roles/cloudkms.cryptoKeyEncrypterDecrypter on the
+				//  key through Workload Identity.
+
+				//  +kubebuilder:validation:Enum=static;gcpckms
+				//  Google Cloud project of the KMS key.  Required when openbao.seal.type is gcpckms.
+				//  Location of the KMS key ring.  Required when openbao.seal.type is gcpckms.
+				//  Name of the KMS key ring.  Required when openbao.seal.type is gcpckms.
+				//  Name of the KMS crypto key.  Required when openbao.seal.type is gcpckms.
+				//  When true with openbao.seal.type gcpckms, also keeps the static seal as a disabled
+				//  seal so an existing static-sealed cluster can be migrated with
+				//  'bao operator unseal -migrate'.  Set back to false after the migration.
+				//  Enables a declarative file audit device named 'stdout' that writes to the server's
+				//  stdout, so the cluster's log agent collects it.
+				//  Places every OpenBao server replica in a different zone (required, not preferred).
+				//  The nodes OpenBao can use must span at least as many zones as there are replicas,
+				//  or the extra replicas stay Pending.
+				//  Node labels OpenBao server pods must match, merged into the pod nodeSelector.
+				//  Taints OpenBao server pods tolerate, each 'key=value:Effect' (operator Equal) or
+				//  'key:Effect' (operator Exists).  Effect is NoSchedule, PreferNoSchedule or NoExecute.
 				//  Name of the secret which contains the unseal key.  The secret must contain
 				//  the key 'unseal-key.key'.
 				//
