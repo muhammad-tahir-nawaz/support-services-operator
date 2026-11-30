@@ -1,0 +1,94 @@
+---
+# +operator-builder:resource:field=openbao.tls.enabled,value=true,include
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: openbao-selfsigned
+  namespace: nukleros-secrets-system # +operator-builder:field:name=namespace,default="nukleros-secrets-system",type=string
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/instance: openbao
+    platform.nukleros.io/category: secrets
+    platform.nukleros.io/project: openbao
+spec:
+  selfSigned: {}
+---
+# +operator-builder:resource:field=openbao.tls.enabled,value=true,include
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-ca
+  namespace: nukleros-secrets-system # +operator-builder:field:name=namespace,default="nukleros-secrets-system",type=string
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/instance: openbao
+    platform.nukleros.io/category: secrets
+    platform.nukleros.io/project: openbao
+spec:
+  isCA: true
+  commonName: openbao-ca
+  secretName: openbao-ca
+  duration: 87600h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: openbao-selfsigned
+    kind: Issuer
+---
+# +operator-builder:resource:field=openbao.tls.enabled,value=true,include
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: openbao-ca
+  namespace: nukleros-secrets-system # +operator-builder:field:name=namespace,default="nukleros-secrets-system",type=string
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/instance: openbao
+    platform.nukleros.io/category: secrets
+    platform.nukleros.io/project: openbao
+spec:
+  ca:
+    secretName: openbao-ca
+---
+# +operator-builder:resource:field=openbao.tls.enabled,value=true,include
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-tls
+  namespace: nukleros-secrets-system # +operator-builder:field:name=namespace,default="nukleros-secrets-system",type=string
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/instance: openbao
+    platform.nukleros.io/category: secrets
+    platform.nukleros.io/project: openbao
+spec:
+  secretName: openbao-tls
+  commonName: openbao
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - server auth
+    - client auth
+    - digital signature
+    - key encipherment
+  issuerRef:
+    # +operator-builder:field:name=openbao.tls.issuerRef.name,default="openbao-ca",type=string,description=`
+    # Name of the issuer of the server certificate.  The default is the self-signed CA
+    # issuer this component creates.`
+    name: openbao-ca
+    # +operator-builder:field:name=openbao.tls.issuerRef.kind,default="Issuer",type=string,description=`
+    # Kind of the issuer of the server certificate.  One of 'Issuer' or 'ClusterIssuer'.
+    #
+    # +kubebuilder:validation:Enum=Issuer;ClusterIssuer`
+    kind: Issuer
+  dnsNames:
+    - localhost
+  ipAddresses:
+    - 127.0.0.1

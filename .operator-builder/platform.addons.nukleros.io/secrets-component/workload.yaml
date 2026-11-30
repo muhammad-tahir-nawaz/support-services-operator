@@ -28,6 +28,7 @@ spec:
 
     # openbao
     - openbao/manifests/config.yaml
+    - openbao/manifests/tls.yaml
     - openbao/manifests/rbac.yaml
     - openbao/manifests/networkpolicy.yaml
     - openbao/manifests/poddisruptionbudget.yaml

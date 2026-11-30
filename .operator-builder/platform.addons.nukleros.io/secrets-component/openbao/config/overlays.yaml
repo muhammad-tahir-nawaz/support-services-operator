@@ -82,12 +82,45 @@ yamlFiles:
           # Taints OpenBao server pods tolerate, each 'key=value:Effect' (operator Equal) or
           # 'key:Effect' (operator Exists).  Effect is NoSchedule, PreferNoSchedule or NoExecute.`
 
+          # +operator-builder:field:name=openbao.tls.enabled,arbitrary,default=false,type=bool,description=`
+          # Serves the OpenBao API (8200) over TLS with a cert-manager certificate and joins
+          # raft peers over https.  Needs cert-manager (CertificatesComponent).  Clients trust
+          # the CA in Secret openbao-tls key ca.crt.`
+
           # +operator-builder:field:name=openbao.unsealKey.secret.name,default="%v",type=string,description=`
           # Name of the secret which contains the unseal key.  The secret must contain
           # the key 'unseal-key.key'.
           # 
           # Only relevant when openbao.unsealKey.secret.type is not managed.`
           name: openbao-unseal-key
+
+  - name: "openbao tls"
+    path: "../static/tls.yaml"
+    outputPath: "manifests/tls.yaml"
+    overlays:
+      - name: "add include marker for the tls resources"
+        query: "$"
+        value:
+          # +operator-builder:resource:field=openbao.tls.enabled,value=true,include
+          apiVersion: "%v"
+
+      - name: "add issuer markers for the server certificate"
+        documentQuery:
+          - conditions:
+              - query: $[?($.kind == "Certificate")]
+              - query: $[?($.metadata.name == "openbao-tls")]
+        query: "spec.issuerRef"
+        action: merge
+        value:
+          # +operator-builder:field:name=openbao.tls.issuerRef.name,default="%v",type=string,description=`
+          # Name of the issuer of the server certificate.  The default is the self-signed CA
+          # issuer this component creates.`
+          name: openbao-ca
+          # +operator-builder:field:name=openbao.tls.issuerRef.kind,default="%v",type=string,description=`
+          # Kind of the issuer of the server certificate.  One of 'Issuer' or 'ClusterIssuer'.
+          #
+          # +kubebuilder:validation:Enum=Issuer;ClusterIssuer`
+          kind: Issuer
 
   - name: "openbao deployment"
     path: "../vendor/deployment.yaml"

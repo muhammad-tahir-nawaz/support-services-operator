@@ -33,8 +33,16 @@ const (
 	openbaoHCLKey     = "extraconfig-from-values.hcl"
 	openbaoStaticSeal = `seal "static" {`
 
+	// where the openbao-tls Secret (tls.crt, tls.key, ca.crt) is mounted
+	openbaoTLSDir = "/openbao/tls"
+
 	openbaoSealTypeStatic  = "static"
 	openbaoSealTypeGcpckms = "gcpckms"
+
+	openbaoListenerBlock   = `listener "tcp" {`
+	openbaoTLSDisableLine  = "tls_disable = 1"
+	openbaoLeaderHTTPAddr  = `leader_api_addr = "http://`
+	openbaoLeaderHTTPSAddr = `leader_api_addr = "https://`
 
 	openbaoAuditBlock = `audit "stdout" {
   type = "file"
@@ -64,7 +72,7 @@ func MutateConfigMapNamespaceOpenbaoConfig(
 
 	spec := parent.Spec.Openbao
 
-	if spec.Seal.Type != openbaoSealTypeGcpckms && !spec.Audit.Enabled {
+	if spec.Seal.Type != openbaoSealTypeGcpckms && !spec.Audit.Enabled && !spec.Tls.Enabled {
 		return []client.Object{u}, nil
 	}
 
@@ -79,6 +87,13 @@ func MutateConfigMapNamespaceOpenbaoConfig(
 
 	if spec.Seal.Type == openbaoSealTypeGcpckms {
 		hcl, err = renderGcpckmsSeal(hcl, spec.Seal)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if spec.Tls.Enabled {
+		hcl, err = renderOpenbaoTLS(hcl)
 		if err != nil {
 			return nil, err
 		}
@@ -121,7 +136,7 @@ func renderGcpckmsSeal(hcl string, seal platformv1alpha1.SecretsComponentSpecOpe
 
 	start, end, err := findHCLBlock(lines, openbaoStaticSeal)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w, unable to switch the seal", err)
 	}
 
 	indent := lines[start][:len(lines[start])-len(strings.TrimLeft(lines[start], " \t"))]
@@ -148,6 +163,61 @@ func renderGcpckmsSeal(hcl string, seal platformv1alpha1.SecretsComponentSpecOpe
 	return strings.Join(out, "\n"), nil
 }
 
+// renderOpenbaoTLS serves the API listener over TLS with the certificate mounted
+// from the openbao-tls Secret and makes the raft peers join over https, trusting
+// the CA from the same Secret.
+func renderOpenbaoTLS(hcl string) (string, error) {
+	lines := strings.Split(hcl, "\n")
+
+	start, end, err := findHCLBlock(lines, openbaoListenerBlock)
+	if err != nil {
+		return "", fmt.Errorf("%w, unable to enable tls", err)
+	}
+
+	var (
+		out         []string
+		listenerTLS bool
+		joins       int
+	)
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+
+		switch {
+		case i > start && i < end && trimmed == openbaoTLSDisableLine:
+			listenerTLS = true
+
+			out = append(out,
+				indent+`tls_cert_file = "`+openbaoTLSDir+`/tls.crt"`,
+				indent+`tls_key_file = "`+openbaoTLSDir+`/tls.key"`,
+				indent+`tls_min_version = "tls12"`,
+			)
+		case strings.HasPrefix(trimmed, openbaoLeaderHTTPAddr):
+			joins++
+
+			out = append(out,
+				indent+openbaoLeaderHTTPSAddr+strings.TrimPrefix(trimmed, openbaoLeaderHTTPAddr),
+				indent+`leader_ca_cert_file = "`+openbaoTLSDir+`/ca.crt"`,
+			)
+		default:
+			out = append(out, line)
+		}
+	}
+
+	if !listenerTLS {
+		return "", fmt.Errorf("%q not found in the %s block of the openbao-config ConfigMap, unable to enable tls",
+			openbaoTLSDisableLine, openbaoListenerBlock)
+	}
+
+	if joins == 0 {
+		return "", fmt.Errorf("no retry_join %q lines found in the openbao-config ConfigMap, unable to enable tls",
+			openbaoLeaderHTTPAddr)
+	}
+
+	return strings.Join(out, "\n"), nil
+}
+
 // findHCLBlock returns the first and last line index of the block whose
 // opening line is header.  Braces inside comments are ignored.
 func findHCLBlock(lines []string, header string) (int, int, error) {
@@ -162,7 +232,7 @@ func findHCLBlock(lines []string, header string) (int, int, error) {
 	}
 
 	if start < 0 {
-		return 0, 0, fmt.Errorf("%s block not found in the openbao-config ConfigMap, unable to switch the seal", header)
+		return 0, 0, fmt.Errorf("%s block not found in the openbao-config ConfigMap", header)
 	}
 
 	depth := 0

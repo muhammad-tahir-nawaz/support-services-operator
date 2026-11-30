@@ -180,6 +180,8 @@ func CreateSecretNamespaceOpenbaoUnsealKeySecretName(
 
 				// controlled by field: openbao.tolerations
 
+				// controlled by field: openbao.tls.enabled
+
 				// controlled by field: openbao.unsealKey.secret.name
 				//  Type of secret.  One of 'managed' or 'unmanaged'.
 
@@ -211,6 +213,9 @@ func CreateSecretNamespaceOpenbaoUnsealKeySecretName(
 				//  Node labels OpenBao server pods must match, merged into the pod nodeSelector.
 				//  Taints OpenBao server pods tolerate, each 'key=value:Effect' (operator Equal) or
 				//  'key:Effect' (operator Exists).  Effect is NoSchedule, PreferNoSchedule or NoExecute.
+				//  Serves the OpenBao API (8200) over TLS with a cert-manager certificate and joins
+				//  raft peers over https.  Needs cert-manager (CertificatesComponent).  Clients trust
+				//  the CA in Secret openbao-tls key ca.crt.
 				//  Name of the secret which contains the unseal key.  The secret must contain
 				//  the key 'unseal-key.key'.
 				//
