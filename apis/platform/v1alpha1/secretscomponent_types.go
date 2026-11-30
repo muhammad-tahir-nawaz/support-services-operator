@@ -118,6 +118,10 @@ type SecretsComponentSpecOpenbao struct {
 	// NoExecute.
 	Tolerations []string `json:"tolerations,omitempty"`
 
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	Tls SecretsComponentSpecOpenbaoTls `json:"tls,omitempty"`
+
 	// +kubebuilder:default=3
 	// +kubebuilder:validation:Optional
 	// (Default: 3)
@@ -282,6 +286,41 @@ type SecretsComponentSpecOpenbaoAudit struct {
 	// Enables a declarative file audit device named 'stdout' that writes to the
 	// server's stdout, so the cluster's log agent collects it.
 	Enabled bool `json:"enabled"`
+}
+
+type SecretsComponentSpecOpenbaoTls struct {
+	// +kubebuilder:default=false
+	// +kubebuilder:validation:Optional
+	// (Default: false)
+	//
+	// Serves the OpenBao API (8200) over TLS with a cert-manager certificate and joins
+	// raft peers over https.  Needs cert-manager (CertificatesComponent).  Clients
+	// trust the CA in Secret openbao-tls key ca.crt.
+	Enabled bool `json:"enabled"`
+
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:Optional
+	IssuerRef SecretsComponentSpecOpenbaoTlsIssuerRef `json:"issuerRef,omitempty"`
+}
+
+type SecretsComponentSpecOpenbaoTlsIssuerRef struct {
+	// +kubebuilder:default="openbao-ca"
+	// +kubebuilder:validation:Optional
+	// (Default: "openbao-ca")
+	//
+	// Name of the issuer of the server certificate.  The default is the self-signed CA
+	// issuer this component creates.
+	Name string `json:"name,omitempty"`
+
+	// +kubebuilder:default="Issuer"
+	// +kubebuilder:validation:Optional
+	// (Default: "Issuer")
+	//
+	// Kind of the issuer of the server certificate.  One of 'Issuer' or
+	// 'ClusterIssuer'.
+	//
+	// +kubebuilder:validation:Enum=Issuer;ClusterIssuer
+	Kind string `json:"kind,omitempty"`
 }
 
 type SecretsComponentSpecOpenbaoStorage struct {

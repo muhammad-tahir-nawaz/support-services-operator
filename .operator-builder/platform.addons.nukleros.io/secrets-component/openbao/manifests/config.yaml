@@ -127,6 +127,11 @@ metadata:
   # Taints OpenBao server pods tolerate, each 'key=value:Effect' (operator Equal) or
   # 'key:Effect' (operator Exists).  Effect is NoSchedule, PreferNoSchedule or NoExecute.`
 
+  # +operator-builder:field:name=openbao.tls.enabled,arbitrary,default=false,type=bool,description=`
+  # Serves the OpenBao API (8200) over TLS with a cert-manager certificate and joins
+  # raft peers over https.  Needs cert-manager (CertificatesComponent).  Clients trust
+  # the CA in Secret openbao-tls key ca.crt.`
+
   # +operator-builder:field:name=openbao.unsealKey.secret.name,default="openbao-unseal-key",type=string,description=`
   # Name of the secret which contains the unseal key.  The secret must contain
   # the key 'unseal-key.key'.

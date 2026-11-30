@@ -92,7 +92,163 @@ func MutateStatefulSetNamespaceOpenbao(
 		return nil, err
 	}
 
+	if parent.Spec.Openbao.Tls.Enabled {
+		if err := mutateOpenbaoTLS(u); err != nil {
+			return nil, err
+		}
+	}
+
 	return []client.Object{u}, nil
+}
+
+const (
+	openbaoTLSSecretName = "openbao-tls"
+	openbaoTLSVolumeName = "openbao-tls"
+
+	// SIGHUP is the only way OpenBao reloads a listener certificate, so a
+	// background loop signals the server whenever cert-manager renews it.
+	openbaoTLSReloadWatcher = `(last=$(cksum ` + openbaoTLSDir + `/tls.crt)
+while sleep 60; do
+  cur=$(cksum ` + openbaoTLSDir + `/tls.crt 2>/dev/null || true)
+  if [ -n "$cur" ] && [ "$cur" != "$last" ]; then
+    last="$cur"
+    kill -HUP $(pidof bao) || true
+  fi
+done) &
+`
+)
+
+// mutateOpenbaoTLS mounts the openbao-tls Secret and points the server and the
+// init container at the https listener, trusting the CA from the same Secret.
+func mutateOpenbaoTLS(u *unstructured.Unstructured) error {
+	rawPodSpec, found, err := unstructured.NestedFieldNoCopy(u.Object, "spec", "template", "spec")
+	if err != nil || !found {
+		return fmt.Errorf("pod spec not found in the openbao StatefulSet, unable to enable tls: %v", err)
+	}
+
+	podSpec, ok := rawPodSpec.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("expected the openbao StatefulSet pod spec to be a map, got %T", rawPodSpec)
+	}
+
+	volumes, _ := podSpec["volumes"].([]interface{})
+	podSpec["volumes"] = append(volumes, map[string]interface{}{
+		"name": openbaoTLSVolumeName,
+		"secret": map[string]interface{}{
+			"secretName":  openbaoTLSSecretName,
+			"defaultMode": int64(0o440),
+		},
+	})
+
+	for _, field := range []string{"initContainers", "containers"} {
+		containers, _ := podSpec[field].([]interface{})
+
+		for _, raw := range containers {
+			container, _ := raw.(map[string]interface{})
+
+			name, _ := container["name"].(string)
+			if name != "openbao" && name != "bao-init" {
+				continue
+			}
+
+			if err := mutateOpenbaoTLSContainer(container, name); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func mutateOpenbaoTLSContainer(container map[string]interface{}, name string) error {
+	mounts, _ := container["volumeMounts"].([]interface{})
+	container["volumeMounts"] = append(mounts, map[string]interface{}{
+		"name":      openbaoTLSVolumeName,
+		"mountPath": openbaoTLSDir,
+		"readOnly":  true,
+	})
+
+	// BAO_API_ADDR refers to BAO_K8S_POD_NAME, which has to be defined before it.
+	env, _ := container["env"].([]interface{})
+	out := make([]interface{}, 0, len(env)+1)
+
+	var podName, addr, apiAddr bool
+
+	for _, raw := range env {
+		entry, _ := raw.(map[string]interface{})
+
+		switch entry["name"] {
+		case "BAO_K8S_POD_NAME":
+			podName = true
+
+			out = append(out, entry)
+		case "BAO_ADDR":
+			addr = true
+			entry["value"] = "https://127.0.0.1:8200"
+
+			out = append(out, entry, map[string]interface{}{
+				"name":  "BAO_CACERT",
+				"value": openbaoTLSDir + "/ca.crt",
+			})
+		case "BAO_API_ADDR":
+			apiAddr = true
+
+			if !podName {
+				return fmt.Errorf("BAO_K8S_POD_NAME must be defined before BAO_API_ADDR in the %s container", name)
+			}
+
+			entry["value"] = "https://$(BAO_K8S_POD_NAME).openbao-internal:8200"
+
+			out = append(out, entry)
+		default:
+			out = append(out, entry)
+		}
+	}
+
+	if !addr || !apiAddr {
+		return fmt.Errorf("env BAO_ADDR and BAO_API_ADDR not found in the %s container, unable to enable tls", name)
+	}
+
+	container["env"] = out
+
+	if name != "openbao" {
+		return nil
+	}
+
+	return mutateOpenbaoServerTLS(container)
+}
+
+// mutateOpenbaoServerTLS verifies the readiness probe against the CA and starts
+// the certificate reload watcher in front of the server script.
+func mutateOpenbaoServerTLS(container map[string]interface{}) error {
+	const (
+		plainProbe = "bao status -tls-skip-verify"
+		tlsProbe   = "bao status"
+	)
+
+	command, _, _ := unstructured.NestedFieldNoCopy(container, "readinessProbe", "exec", "command")
+
+	probe, _ := command.([]interface{})
+	if len(probe) == 0 || probe[len(probe)-1] != plainProbe {
+		return fmt.Errorf("readiness probe %q not found in the openbao container, unable to enable tls", plainProbe)
+	}
+
+	probe[len(probe)-1] = tlsProbe
+
+	args, _ := container["args"].([]interface{})
+
+	if len(args) == 0 {
+		return fmt.Errorf("server script not found in the openbao container args, unable to enable tls")
+	}
+
+	script, ok := args[0].(string)
+	if !ok {
+		return fmt.Errorf("expected the openbao container script to be a string, got %T", args[0])
+	}
+
+	args[0] = openbaoTLSReloadWatcher + script
+
+	return nil
 }
 
 var openbaoTolerationEffects = map[string]bool{

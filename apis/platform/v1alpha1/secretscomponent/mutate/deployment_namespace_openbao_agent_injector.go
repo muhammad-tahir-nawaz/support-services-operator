@@ -17,6 +17,10 @@ limitations under the License.
 package mutate
 
 import (
+	"fmt"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/nukleros/operator-builder-tools/pkg/controller/workload"
@@ -36,7 +40,38 @@ func MutateDeploymentNamespaceOpenbaoAgentInjector(
 		return []client.Object{original}, nil
 	}
 
-	// mutation logic goes here
+	if !parent.Spec.Openbao.Tls.Enabled {
+		return []client.Object{original}, nil
+	}
 
-	return []client.Object{original}, nil
+	u, ok := original.(*unstructured.Unstructured)
+	if !ok {
+		return nil, fmt.Errorf("expected *unstructured.Unstructured, got %T", original)
+	}
+
+	// the injected agents reach OpenBao through the https listener
+	rawContainers, _, err := unstructured.NestedFieldNoCopy(u.Object, "spec", "template", "spec", "containers")
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the injector containers: %w", err)
+	}
+
+	containers, _ := rawContainers.([]interface{})
+
+	for _, rawContainer := range containers {
+		container, _ := rawContainer.(map[string]interface{})
+
+		env, _ := container["env"].([]interface{})
+		for _, rawEnv := range env {
+			entry, _ := rawEnv.(map[string]interface{})
+
+			value, _ := entry["value"].(string)
+			if entry["name"] == "AGENT_INJECT_VAULT_ADDR" && strings.HasPrefix(value, "http://") {
+				entry["value"] = "https://" + strings.TrimPrefix(value, "http://")
+
+				return []client.Object{u}, nil
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("env AGENT_INJECT_VAULT_ADDR with an http:// value not found in the openbao agent injector, unable to enable tls")
 }

@@ -61,6 +61,11 @@ spec:
     zoneSpread: false
     nodeSelector: {}
     tolerations: []
+    tls:
+      enabled: false
+      issuerRef:
+        name: "openbao-ca"
+        kind: "Issuer"
     replicas: 3
     image: "quay.io/openbao/openbao"
     version: "2.6.2"
@@ -215,6 +220,10 @@ var CreateFuncs = []func(
 	CreateSecretNamespaceOpenbaoInjectorCerts,
 	CreateConfigMapNamespaceOpenbaoConfig,
 	CreateSecretNamespaceOpenbaoUnsealKeySecretName,
+	CreateIssuerNamespaceOpenbaoSelfsigned,
+	CreateCertNamespaceOpenbaoCa,
+	CreateIssuerNamespaceOpenbaoCa,
+	CreateCertNamespaceOpenbaoTls,
 	CreateRoleNamespaceOpenbaoInitSecretWriter,
 	CreateRoleBindingNamespaceOpenbaoInitSecretWriter,
 	CreateServiceAccountNamespaceOpenbaoAgentInjector,
